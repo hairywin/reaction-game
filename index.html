@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Reaction Test — 5 Trials</title>
+<style>
+  :root{
+    --red:#b91c1c;       /* waiting */
+    --green:#16a34a;     /* click now */
+    --idle:#111827;      /* neutral */
+    --bg:#0f172a;        /* page bg */
+    --ink:#e5e7eb;       /* text */
+    --muted:#9ca3af;
+    --card:#111827;
+    --accent:#38bdf8;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0;background:var(--bg);color:var(--ink);
+    font:16px/1.45 system-ui,-apple-system,Segoe UI,Roboto,Inter,Arial,sans-serif;
+    display:grid;place-items:center;padding:16px;
+  }
+  .wrap{width:min(900px,100%);display:grid;gap:16px}
+  .grid{display:grid;grid-template-columns:1fr 320px;gap:16px}
+  @media (max-width:860px){.grid{grid-template-columns:1fr}}
+  #panel{
+    user-select:none;-webkit-user-select:none;touch-action:manipulation;
+    height:60vh; min-height:360px; border-radius:16px;
+    display:grid; place-items:center; text-align:center;
+    background:var(--idle); border:2px solid #1f2937;
+    transition:background-color 80ms ease-in;
+    cursor:pointer; padding:24px;
+  }
+  #panel h1{margin:0;font-size:clamp(24px,6vw,48px);font-weight:800;letter-spacing:0.3px}
+  #sub{margin-top:10px;color:var(--muted);font-size:clamp(14px,2.6vw,18px)}
+  .meta{
+    display:flex;align-items:center;gap:12px;flex-wrap:wrap;
+    background:var(--card);border:1px solid #1f2937;border-radius:12px;padding:10px 12px;
+  }
+  .chip{padding:.25rem .6rem;border-radius:999px;background:#0b1220;border:1px solid #1f2937;color:var(--ink)}
+  .side{
+    background:var(--card);border:1px solid #1f2937;border-radius:12px;padding:12px;
+  }
+  .side h2{margin:4px 0 8px;font-size:18px}
+  .kpis{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:8px 0 12px}
+  .kpi{background:#0b1220;border:1px solid #1f2937;border-radius:10px;padding:10px}
+  .kpi .label{color:var(--muted);font-size:12px}
+  .kpi .val{font-size:22px;font-weight:800}
+  ol{margin:0;padding-left:18px}
+  ol li{margin:6px 0;color:var(--ink)}
+  button{
+    width:100%;padding:12px 14px;border-radius:10px;border:1px solid #1f2937;
+    background:#0b1220;color:var(--ink);font-weight:700;cursor:pointer
+  }
+  button:hover{background:#10182b}
+  .hint{color:var(--muted);font-size:12px;margin-top:8px}
+  .ok{color:#86efac}
+  .warn{color:#fbbf24}
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="meta" aria-live="polite">
+      <div class="chip" id="trialChip">Trial 0 / 5</div>
+      <div class="chip">Click when screen turns green</div>
+      <div class="chip" id="statusChip">Status: Ready</div>
+    </div>
+
+    <div class="grid">
+      <div id="panel" role="button" aria-label="Reaction test area" tabindex="0">
+        <div>
+          <h1 id="headline">Click to start Trial 1</h1>
+          <div id="sub">Wait for green, then click as fast as possible.</div>
+        </div>
+      </div>
+
+      <aside class="side">
+        <h2>Results</h2>
+        <div class="kpis">
+          <div class="kpi">
+            <div class="label">Best</div>
+            <div class="val" id="best">–</div>
+          </div>
+          <div class="kpi">
+            <div class="label">Average</div>
+            <div class="val" id="avg">–</div>
+          </div>
+        </div>
+        <ol id="list" aria-live="polite"></ol>
+        <button id="restart" type="button" hidden>Restart</button>
+        <div class="hint">
+          False start clicks do not count. Spacebar also works.
+        </div>
+      </aside>
+    </div>
+  </div>
+
+<script>
+(() => {
+  const totalTrials = 5;
+
+  const panel = document.getElementById('panel');
+  const headline = document.getElementById('headline');
+  const sub = document.getElementById('sub');
+  const trialChip = document.getElementById('trialChip');
+  const statusChip = document.getElementById('statusChip');
+  const list = document.getElementById('list');
+  const bestEl = document.getElementById('best');
+  const avgEl = document.getElementById('avg');
+  const restartBtn = document.getElementById('restart');
+
+  let state = 'idle';           // idle | waiting | ready | done
+  let trial = 0;
+  let times = [];
+  let waitId = null;
+  let startTime = 0;
+
+  function ms(v){ return Math.round(v); }
+  function fmt(v){ return v === null ? '–' : `${ms(v)} ms`; }
+  function randDelay(){ return 800 + Math.random()*2200; } // 0.8–3.0s
+
+  function setPanelColor(mode){
+    if(mode==='waiting'){ panel.style.background = 'var(--red)'; }
+    else if(mode==='ready'){ panel.style.background = 'var(--green)'; }
+    else { panel.style.background = 'var(--idle)'; }
+  }
+
+  function updateChips(){
+    trialChip.textContent = `Trial ${Math.min(trial, totalTrials)} / ${totalTrials}`;
+    const map = {idle:'Ready', waiting:'Waiting', ready:'Go', done:'Done'};
+    statusChip.textContent = `Status: ${map[state]}`;
+  }
+
+  function updateStats(){
+    const best = times.length ? Math.min(...times) : null;
+    const avg = times.length ? times.reduce((a,b)=>a+b,0)/times.length : null;
+    bestEl.textContent = fmt(best);
+    avgEl.textContent = fmt(avg);
+  }
+
+  function addResultItem(t){
+    const li = document.createElement('li');
+    li.textContent = `${fmt(t)}`;
+    list.appendChild(li);
+  }
+
+  function resetUI(){
+    panel.style.pointerEvents = 'auto';
+    panel.setAttribute('aria-disabled','false');
+    setPanelColor('idle');
+    headline.textContent = `Click to start Trial 1`;
+    sub.innerHTML = 'Wait for green, then click as fast as possible.';
+    list.innerHTML = '';
+    bestEl.textContent = '–';
+    avgEl.textContent = '–';
+    restartBtn.hidden = true;
+  }
+
+  function resetAll(){
+    clearTimeout(waitId); waitId = null;
+    state = 'idle';
+    trial = 0;
+    times = [];
+    resetUI();
+    updateChips();
+  }
+
+  function scheduleGreen(){
+    clearTimeout(waitId);
+    waitId = setTimeout(() => {
+      state = 'ready';
+      setPanelColor('ready');
+      startTime = performance.now();
+      headline.textContent = 'CLICK!';
+      sub.innerHTML = '<span class="ok">Now!</span>';
+      updateChips();
+    }, randDelay());
+  }
+
+  function startTrial(){
+    trial++;
+    state = 'waiting';
+    setPanelColor('waiting');
+    headline.textContent = `Wait for green…`;
+    sub.textContent = '';
+    updateChips();
+    scheduleGreen();
+  }
+
+  function handleTooSoon(){
+    clearTimeout(waitId); waitId = null;
+    state = 'idle';
+    setPanelColor('idle');
+    headline.textContent = 'Too soon.';
+    sub.innerHTML = '<span class="warn">Click to retry this trial.</span>';
+    updateChips();
+  }
+
+  function handleHit(){
+    const rt = performance.now() - startTime;
+    times.push(rt);
+    addResultItem(rt);
+    updateStats();
+
+    if(times.length < totalTrials){
+      state = 'idle';
+      setPanelColor('idle');
+      headline.textContent = `Nice: ${fmt(rt)}`;
+      sub.textContent = `Click to start Trial ${times.length+1}`;
+      updateChips();
+    } else {
+      state = 'done';
+      setPanelColor('idle');
+      headline.textContent = `Done`;
+      const best = Math.min(...times);
+      const avg = Math.round(times.reduce((a,b)=>a+b,0)/times.length);
+      sub.innerHTML = `Best ${ms(best)} ms · Average ${avg} ms`;
+      restartBtn.hidden = false;
+      panel.style.pointerEvents = 'none';
+      panel.setAttribute('aria-disabled','true');
+      updateChips();
+    }
+  }
+
+  function onAction(){
+    if(state === 'done') return;
+
+    if(state === 'idle'){
+      if(trial === 0){ headline.textContent = 'Get ready…'; }
+      startTrial();
+      return;
+    }
+    if(state === 'waiting'){
+      handleTooSoon();
+      return;
+    }
+    if(state === 'ready'){
+      handleHit();
+      return;
+    }
+  }
+
+  panel.addEventListener('click', onAction);
+  document.addEventListener('keydown', (e) => {
+    if(e.code === 'Space'){ e.preventDefault(); onAction(); }
+  });
+  restartBtn.addEventListener('click', resetAll);
+
+  // init
+  resetAll();
+})();
+</script>
+</body>
+</html>
